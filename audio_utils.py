@@ -6,7 +6,6 @@ import config
 import warnings
 from config import CFG
 
-# 【新增】屏蔽底层降噪库的除零警告
 warnings.filterwarnings("ignore", message="invalid value encountered in divide", category=RuntimeWarning)
 
 try:
@@ -22,6 +21,82 @@ try:
 except ImportError:
     HAS_LIBROSA = False
 
+# ============================================================
+# 【升级】WebRTC VAD 语音活动检测
+# ============================================================
+try:
+    import webrtcvad_wheels as webrtcvad
+    HAS_VAD = True
+except ImportError:
+    try:
+        import webrtcvad
+        HAS_VAD = True
+    except ImportError:
+        HAS_VAD = False
+        print("[音频系统] 未安装 webrtcvad-wheels，将回退到音量阈值模式。")
+
+VAD_SAMPLE_RATE = 16000
+VAD_FRAME_MS = 30
+VAD_FRAME_SIZE = int(VAD_SAMPLE_RATE * VAD_FRAME_MS / 1000)  # 480 个采样点
+
+_vad = None
+_is_voice_active = False
+_vad_buffer = []             # 【新增】用于拼凑 30ms 数据的缓冲区
+_vad_last_active_time = 0.0  # 【新增】最后一次检测到人声的时间
+
+def _init_vad():
+    global _vad
+    if not HAS_VAD:
+        return
+    try:
+        _vad = webrtcvad.Vad(2)  # 模式 2：兼顾人声与过滤键盘敲击声
+        print("[音频系统] WebRTC VAD 已启用（模式 2）")
+    except Exception as e:
+        print(f"[音频系统] VAD 初始化失败: {e}")
+
+def _vad_process(mono_f32, sr):
+    global _is_voice_active, _vad_buffer, _vad_last_active_time
+    if _vad is None:
+        return
+    
+    # 1. 重采样至 16000Hz (VAD 硬性要求)
+    if sr != VAD_SAMPLE_RATE:
+        n_out = int(len(mono_f32) * VAD_SAMPLE_RATE / sr)
+        if n_out == 0:
+            return
+        resampled = np.interp(
+            np.linspace(0, len(mono_f32) - 1, n_out),
+            np.arange(len(mono_f32)),
+            mono_f32
+        ).astype(np.float32)
+    else:
+        resampled = mono_f32
+
+    # 2. 累积到缓冲区
+    _vad_buffer.extend(resampled)
+
+    # 3. 只要缓冲区够 480 个点，就切一个 30ms 的帧出来判定
+    frame_size = VAD_FRAME_SIZE
+    while len(_vad_buffer) >= frame_size:
+        frame_f32 = np.array(_vad_buffer[:frame_size], dtype=np.float32)
+        _vad_buffer = _vad_buffer[frame_size:]  # 保留剩下的数据
+        
+        int16_data = (np.clip(frame_f32, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        try:
+            if _vad.is_speech(int16_data, VAD_SAMPLE_RATE):
+                _vad_last_active_time = time.time()
+        except Exception:
+            pass
+
+    # 4. 如果最近 300ms 内检测到过人声，则认为当前处于说话状态（平滑处理）
+    if time.time() - _vad_last_active_time < 0.3:
+        _is_voice_active = True
+    else:
+        _is_voice_active = False
+
+# ============================================================
+# 共享音频流与音量检测
+# ============================================================
 MIC_ENABLED = CFG["global"]["mic"]["enabled"] and HAS_AUDIO
 current_volume = 0.0
 is_singing = False
@@ -41,36 +116,26 @@ _last_sing_time = 0.0
 
 _state_lock = threading.Lock()
 
-# ============================================================
-# 【修复1】全项目只开一个麦克风流。
-# 语音识别 (stt_utils) 不再自己开流，改为订阅这里的同一路音频数据，
-# 避免两个线程同时打开同一个 WDM-KS 独占麦克风导致 "Failed to create capture pin"。
-# ============================================================
 _stt_sink = None
 _stt_sink_lock = threading.Lock()
-
 
 def set_stt_sink(fn):
     global _stt_sink
     with _stt_sink_lock:
         _stt_sink = fn
 
-
 def clear_stt_sink():
     global _stt_sink
     with _stt_sink_lock:
         _stt_sink = None
 
-
 def _is_wdm_ks(idx):
-    """WDM-KS 是独占模式 host API，多路同时打开会报 capture pin 错误，默认避开。"""
     try:
         d = sd.query_devices(idx)
         api = sd.query_hostapis(d['hostapi'])
         return 'WDM-KS' in api['name']
     except Exception:
         return False
-
 
 def get_all_input_devices():
     if not HAS_AUDIO: return [(-1, "系统默认设备")]
@@ -82,7 +147,6 @@ def get_all_input_devices():
 
         for i, d in enumerate(devices):
             if d['max_input_channels'] > 0:
-                # 【修复】独占模式 (WDM-KS) 设备不进下拉列表，防止选中后打不开
                 if _is_wdm_ks(i):
                     continue
                 name = d['name']
@@ -95,13 +159,7 @@ def get_all_input_devices():
     except Exception:
         return [(-1, "系统默认设备")]
 
-
 def _input_device_candidates(target_id):
-    """生成尝试打开输入设备的候选顺序：
-       1) 与配置设备同名的共享模式设备(MME/WASAPI)
-       2) 配置的设备本身
-       3) 系统默认设备
-    """
     candidates = []
     try:
         devs = sd.query_devices()
@@ -115,7 +173,6 @@ def _input_device_candidates(target_id):
         except Exception:
             target_name = None
 
-    # 同名共享模式设备优先（很多 WDM-KS 独占设备存在同名的 MME/WASAPI 入口）
     if target_name:
         for i, d in enumerate(devs):
             try:
@@ -126,7 +183,7 @@ def _input_device_candidates(target_id):
 
     if target_id is not None and target_id != -1:
         candidates.append(target_id)
-    candidates.append(None)  # 系统默认设备
+    candidates.append(None)
 
     seen, out = set(), []
     for c in candidates:
@@ -136,13 +193,12 @@ def _input_device_candidates(target_id):
             out.append(c)
     return out
 
-
 def audio_callback(indata, frames, time_info, status):
     global current_volume, _audio_buffer, _last_data_time
     if status: pass
 
     _last_data_time = time.time()
-    mono = indata[:, 0].astype(np.float32)  # 只取左声道
+    mono = indata[:, 0].astype(np.float32)
     _audio_buffer.extend(mono)
     if len(_audio_buffer) > MAX_BUFFER_SIZE:
         _audio_buffer = _audio_buffer[-MAX_BUFFER_SIZE:]
@@ -154,7 +210,10 @@ def audio_callback(indata, frames, time_info, status):
     else:
         current_volume = current_volume * 0.8 + volume * 0.2
 
-    # 转发同一路音频给语音识别（若已注册）
+    # 【核心】进行 VAD 人声检测
+    _vad_process(mono, _stream_sr)
+
+    # 转发同一路音频给语音识别
     with _stt_sink_lock:
         sink = _stt_sink
     if sink is not None:
@@ -163,9 +222,7 @@ def audio_callback(indata, frames, time_info, status):
         except Exception:
             pass
 
-
 def _try_open_input(callback):
-    """按 设备->采样率->声道 逐级尝试，返回 (stream, sr, ch, dev, name)。全失败抛最后一个异常。"""
     target_id = config.CFG["global"]["mic"].get("device_id", -1)
     dev_candidates = _input_device_candidates(target_id)
     base_srs = [44100, 48000, 16000]
@@ -178,7 +235,6 @@ def _try_open_input(callback):
             info = None
         srs = list(base_srs)
         if info is not None:
-            # 设备默认采样率放最前面
             srs = list(dict.fromkeys([int(info['default_samplerate'])] + srs))
             dev_name = info['name']
         else:
@@ -194,19 +250,17 @@ def _try_open_input(callback):
                     last_err = e
     raise last_err if last_err is not None else RuntimeError("无法打开任何输入设备")
 
-
 def _audio_manager(stop_event):
     global _stream, _last_data_time, _audio_buffer, _current_device_name, current_volume
     global is_singing, _sing_counter, _stream_sr
 
-    last_target = None        # 当前流是按哪个配置设备打开的
+    last_target = None
     _last_err_print = 0.0
 
     while not stop_event.is_set():
         cfg_mic = config.CFG["global"]["mic"]
         target_id = cfg_mic.get("device_id", -1)
 
-        # 配置的设备切换了 -> 重开流
         if _stream is not None and last_target != target_id:
             try:
                 _stream.stop()
@@ -256,21 +310,12 @@ def _audio_manager(stop_event):
 
         stop_event.wait(0.5)
 
-
-# ============================================================
-# 【修复2】唱歌检测移到独立后台线程。
-# 主循环里的 update_singing_state() 只负责记录输入状态并保证线程存活，
-# librosa / noisereduce 的重计算（一次几十到几百毫秒）不再阻塞主循环，
-# 否则 60fps 窗口会因为持续被拖住而被 Windows 判定“未响应”。
-# ============================================================
 _latest_typing = False
 _latest_clicking = False
 _analysis_thread = None
 _analysis_stop = threading.Event()
 
-
 def _calc_singing_state(is_typing, is_clicking):
-    """原来的重计算逻辑：每约 0.5 秒在后台线程执行一次。"""
     global is_singing, _last_calc_time, _sing_counter, _audio_buffer, _last_sing_time
 
     if _stream is None or not HAS_LIBROSA or not MIC_ENABLED:
@@ -299,7 +344,6 @@ def _calc_singing_state(is_typing, is_clicking):
     if vol > 0.08 and len(buf_copy) > 8000:
         try:
             y = np.array(buf_copy, dtype=np.float32)
-            # 后台线程计算，这里慢一点没关系
             if use_denoise:
                 y_denoised = nr.reduce_noise(y=y, sr=44100, stationary=False)
                 if np.isnan(y_denoised).any():
@@ -338,7 +382,6 @@ def _calc_singing_state(is_typing, is_clicking):
 
         is_singing = _sing_counter >= 6
 
-
 def _analysis_loop():
     _last_ts = 0.0
     while not _analysis_stop.is_set():
@@ -346,14 +389,11 @@ def _analysis_loop():
             t = _latest_typing
             c = _latest_clicking
         _calc_singing_state(t, c)
-        # 节流：至少隔 0.5 秒算一次，避免吃满 CPU
         if time.time() - _last_ts < 0.5:
             _analysis_stop.wait(0.05)
         _last_ts = time.time()
 
-
 def update_singing_state(is_typing, is_clicking):
-    """主循环每帧调用：只记录输入状态 + 确保后台分析线程存活，开销极低。"""
     global _latest_typing, _latest_clicking, _analysis_thread
     with _state_lock:
         _latest_typing = is_typing
@@ -363,10 +403,15 @@ def update_singing_state(is_typing, is_clicking):
         _analysis_thread = threading.Thread(target=_analysis_loop, daemon=True)
         _analysis_thread.start()
 
-
 def start_mic():
     global _thread, _stop_event, is_singing, _sing_counter, current_volume, _audio_buffer
+    global _vad_buffer, _vad_last_active_time
     if not MIC_ENABLED: return None
+
+    # 重置 VAD 状态
+    _vad_buffer = []
+    _vad_last_active_time = 0.0
+    _init_vad()
 
     if _thread is not None and _thread.is_alive():
         _stop_event.set()
@@ -393,7 +438,6 @@ def start_mic():
 
     return _thread
 
-
 def stop_mic(stream_thread):
     global _thread, _stop_event, _stream, is_singing, _sing_counter, _analysis_thread
     _analysis_stop.set()
@@ -418,10 +462,12 @@ def stop_mic(stream_thread):
         _sing_counter = 0
         current_volume = 0.0
 
-
 def get_volume():
     return current_volume
 
+def get_is_voice_active():
+    """供主循环调用：VAD 是否检测到当前有人声"""
+    return _is_voice_active
 
 def get_is_singing():
     with _state_lock:

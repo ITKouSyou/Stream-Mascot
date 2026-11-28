@@ -18,7 +18,10 @@ from pynput import keyboard
 from config import BASE_WIDTH, BASE_HEIGHT, SCALE, FPS, CFG
 from window_utils import set_window_transparent, move_window, get_window_pos, set_click_through
 from input_utils import start_listeners, stop_listeners, get_active_chars, get_input_state, set_key_press_callback
-from audio_utils import start_mic, stop_mic, get_volume, get_is_singing, MIC_ENABLED, update_singing_state
+from audio_utils import (
+    start_mic, stop_mic, get_volume, get_is_singing, 
+    MIC_ENABLED, update_singing_state, get_is_voice_active, HAS_VAD
+)
 from renderer import load_image_by_path, draw_background_and_cat, draw_mouse_hand, draw_keyboard_hand
 from effects import ParticleSystem, ContextMenu, FloatingText
 from stt_utils import SpeechRecognizer
@@ -129,7 +132,6 @@ def main():
         is_click_through = False
         was_singing = False
         
-        # 待机状态机
         idle_state = "normal"
         next_idle_change = time.time() + random.uniform(8, 15)
         idle_end_time = 0.0
@@ -173,7 +175,7 @@ def main():
                         trigger_expression(emotion)
                         plugin_mgr.trigger_event("voice_trigger", {"text": text, "emotion": emotion})
                         break
-        # 只有在启用麦克风时才初始化语音识别
+
         if config.CFG["global"]["mic"]["enabled"]:
             try:
                 stt = SpeechRecognizer(callback=on_speech_recognized)
@@ -279,13 +281,11 @@ def main():
                 dy = cur_y - drag_start_global[1]
                 move_window(window_start_pos[0] + dx, window_start_pos[1] + dy)
 
-            # 计算鼠标相对位置（用于视线追踪）
             screen_w = win32api.GetSystemMetrics(0)
             screen_h = win32api.GetSystemMetrics(1)
             pct_x = (cur_x / screen_w) - 0.5
             pct_y = (cur_y / screen_h) - 0.5
             
-            # 限制视线偏移在 -4 到 4 像素之间
             look_x = max(-4, min(4, int(pct_x * 20)))
             look_y = max(-4, min(4, int(pct_y * 20)))
 
@@ -325,7 +325,10 @@ def main():
                 if is_typing or is_clicking:
                     dynamic_threshold *= 2.0
 
-                if current_vol > dynamic_threshold:
+                # 【核心升级】加入 VAD 判定
+                vad_active = get_is_voice_active() if HAS_VAD else True
+
+                if vad_active and current_vol > dynamic_threshold:
                     is_talking = True
                     last_talk_time = now
                 if now - last_talk_time < config.CFG["global"]["mic"]["release_time"]:
@@ -335,7 +338,6 @@ def main():
                     is_talking = False
                     mouth_open = False
 
-            # 待机状态机切换
             if now > next_idle_change and not is_typing and not is_talking and not singing_status and current_expression == "normal":
                 idle_state = random.choice(["normal", "sleep", "look_around"])
                 idle_end_time = now + random.uniform(3, 8)
@@ -344,7 +346,6 @@ def main():
             if now > idle_end_time and idle_state != "normal":
                 idle_state = "normal"
 
-            # 如果是东张西望，强制让眼珠左右扫动
             if idle_state == "look_around" and current_expression == "normal":
                 look_x = math.sin(now * 3) * 5
                 look_y = 0
@@ -354,7 +355,6 @@ def main():
 
             canvas.fill((255, 0, 255))
             
-            # 画环境粒子（背景层）
             weather = config.CFG["global"].get("weather_effect", "none")
             particle_sys.update_environment(weather, BASE_WIDTH, BASE_HEIGHT)
             particle_sys.draw_environment(canvas)
@@ -365,7 +365,6 @@ def main():
                 current_expression, idle_state, look_x, look_y
             )
             
-            # 环境粒子也画在前景/悬浮层，增加立体感
             particle_sys.draw_environment(canvas)
             
             draw_mouse_hand(canvas, current_hand_x, current_hand_y, is_clicking)
