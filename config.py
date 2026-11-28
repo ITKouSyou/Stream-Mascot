@@ -2,7 +2,7 @@ import os
 import json
 import copy
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 CONFIG_FILE = "config.json"
 CUSTOM_DIR = "custom_assets"
 
@@ -36,7 +36,8 @@ DEFAULT_CONFIG = {
         "always_on_top": True,
         "singing_sensitivity": 50.0,
         "performance_mode": False,
-        "bilibili_room_id": "", # 【新增】B站直播间房间号
+        "bilibili_room_id": "",
+        "weather_effect": "none", # 新增：none, rain, snow, bubble
         "mic": {
             "enabled": True,
             "device_id": -1,

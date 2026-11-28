@@ -5,6 +5,7 @@ except Exception: pass
 
 import time
 import random
+import math
 import win32api
 import pygame
 import os
@@ -42,8 +43,6 @@ def main():
     print(f"====================================")
     print(f" 🐾 Stream-Mascot 直播桌宠 v{config.__version__}")
     print(f"====================================")
-    print(f"作者: ITKouSyou")
-    print(f"GitHub: https://github.com/ITKouSyou/Stream-Mascot\n")
 
     pygame.init()
     pygame.font.init()
@@ -94,8 +93,7 @@ def main():
 
     tray = None 
 
-    # --- 重载外层循环 ---
-    is_first_run = True  # 用新变量替代 first_run
+    is_first_run = True
     while is_first_run or reload_requested:
         reload_requested = False
         
@@ -131,6 +129,11 @@ def main():
         is_click_through = False
         was_singing = False
         
+        # 待机状态机
+        idle_state = "normal"
+        next_idle_change = time.time() + random.uniform(8, 15)
+        idle_end_time = 0.0
+        
         def trigger_expression(emotion):
             nonlocal current_expression, expression_end_time
             current_expression = emotion
@@ -155,7 +158,6 @@ def main():
             "emit_text": lambda text: floating_texts.append(FloatingText(text, BASE_WIDTH//2, BASE_HEIGHT//2, 1.5))
         })
         
-        # 【核心修复】确保插件只加载一次，且能执行到
         if is_first_run:
             plugin_mgr.load_plugins()
             is_first_run = False
@@ -171,7 +173,15 @@ def main():
                         trigger_expression(emotion)
                         plugin_mgr.trigger_event("voice_trigger", {"text": text, "emotion": emotion})
                         break
-        stt = SpeechRecognizer(callback=on_speech_recognized)
+        # 只有在启用麦克风时才初始化语音识别
+        if config.CFG["global"]["mic"]["enabled"]:
+            try:
+                stt = SpeechRecognizer(callback=on_speech_recognized)
+            except Exception as e:
+                print(f"[系统] 语音识别初始化失败: {e}")
+                stt = None
+        else:
+            stt = None
         mic_stream = start_mic()
 
         def open_settings():
@@ -269,10 +279,16 @@ def main():
                 dy = cur_y - drag_start_global[1]
                 move_window(window_start_pos[0] + dx, window_start_pos[1] + dy)
 
+            # 计算鼠标相对位置（用于视线追踪）
             screen_w = win32api.GetSystemMetrics(0)
             screen_h = win32api.GetSystemMetrics(1)
             pct_x = (cur_x / screen_w) - 0.5
             pct_y = (cur_y / screen_h) - 0.5
+            
+            # 限制视线偏移在 -4 到 4 像素之间
+            look_x = max(-4, min(4, int(pct_x * 20)))
+            look_y = max(-4, min(4, int(pct_y * 20)))
+
             target_mx = 115 - (pct_x * 120)
             target_my = 297 - (pct_y * 55)
             target_mx = max(55, min(175, target_mx))
@@ -319,14 +335,39 @@ def main():
                     is_talking = False
                     mouth_open = False
 
+            # 待机状态机切换
+            if now > next_idle_change and not is_typing and not is_talking and not singing_status and current_expression == "normal":
+                idle_state = random.choice(["normal", "sleep", "look_around"])
+                idle_end_time = now + random.uniform(3, 8)
+                next_idle_change = now + random.uniform(10, 20)
+            
+            if now > idle_end_time and idle_state != "normal":
+                idle_state = "normal"
+
+            # 如果是东张西望，强制让眼珠左右扫动
+            if idle_state == "look_around" and current_expression == "normal":
+                look_x = math.sin(now * 3) * 5
+                look_y = 0
+
             if is_typing and random.random() < 0.1:
                 particle_sys.emit(450, 300, count=1, color=(100, 200, 255), ptype="star")
 
             canvas.fill((255, 0, 255))
+            
+            # 画环境粒子（背景层）
+            weather = config.CFG["global"].get("weather_effect", "none")
+            particle_sys.update_environment(weather, BASE_WIDTH, BASE_HEIGHT)
+            particle_sys.draw_environment(canvas)
+
             draw_background_and_cat(
                 canvas, is_blinking, is_talking, is_typing, 
-                singing_status, mouth_open, char_images, show_code_face, current_expression
+                singing_status, mouth_open, char_images, show_code_face, 
+                current_expression, idle_state, look_x, look_y
             )
+            
+            # 环境粒子也画在前景/悬浮层，增加立体感
+            particle_sys.draw_environment(canvas)
+            
             draw_mouse_hand(canvas, current_hand_x, current_hand_y, is_clicking)
             draw_keyboard_hand(canvas, is_typing, active_chars, font)
             particle_sys.update_and_draw(canvas)

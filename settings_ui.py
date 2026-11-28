@@ -35,25 +35,29 @@ class SettingsWindow:
         style.configure('Title.TLabel', foreground='white', font=('微软雅黑', 12, 'bold'))
         style.configure('TCheckbutton', background='#2b2b2b', foreground='white', font=('微软雅黑', 10))
         
+        # --- 顶部方案管理 ---
         top_frame = tk.Frame(self.root, bg="#1e1e1e", pady=10, padx=10)
         top_frame.pack(fill=tk.X)
         
         tk.Label(top_frame, text="当前方案:", bg="#1e1e1e", fg="white", font=('微软雅黑', 10, 'bold')).pack(side=tk.LEFT)
         self.profile_var = tk.StringVar(value=self.active_profile_name)
-        self.profile_combo = ttk.Combobox(top_frame, textvariable=self.profile_var, state="readonly", width=20)
+        self.profile_combo = ttk.Combobox(top_frame, textvariable=self.profile_var, state="readonly", width=18)
         self.profile_combo['values'] = list(self.cfg["profiles"].keys())
-        self.profile_combo.pack(side=tk.LEFT, padx=10)
+        self.profile_combo.pack(side=tk.LEFT, padx=5)
         self.profile_combo.bind("<<ComboboxSelected>>", self.on_profile_change)
         
-        tk.Button(top_frame, text="+ 新建", command=self.create_profile, bg="#4b6eaf", fg="white", relief="flat").pack(side=tk.LEFT, padx=5)
-        tk.Button(top_frame, text="- 删除", command=self.delete_profile, bg="#a33", fg="white", relief="flat").pack(side=tk.LEFT)
+        tk.Button(top_frame, text="+ 新建", command=self.create_profile, bg="#4b6eaf", fg="white", relief="flat").pack(side=tk.LEFT, padx=2)
+        tk.Button(top_frame, text="✏️ 重命名", command=self.rename_profile, bg="#3c3f41", fg="white", relief="flat").pack(side=tk.LEFT, padx=2)
+        tk.Button(top_frame, text="- 删除", command=self.delete_profile, bg="#a33", fg="white", relief="flat").pack(side=tk.LEFT, padx=2)
 
+        # --- 底部保存按钮 ---
         btn_frame = tk.Frame(self.root, bg="#2b2b2b")
         btn_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=10)
         tk.Button(btn_frame, text="仅保存（下次生效）", command=self.apply_only, bg="#555555", fg="white", font=('微软雅黑', 10), relief="flat", width=15).pack(side=tk.LEFT)
         tk.Button(btn_frame, text="保存并重启程序", command=self.save_and_reload, bg="#4b6eaf", fg="white", font=('微软雅黑', 10, 'bold'), relief="flat", width=15).pack(side=tk.RIGHT)
         tk.Button(btn_frame, text="取消", command=self.root.destroy, bg="#555555", fg="white", font=('微软雅黑', 10), relief="flat", width=10).pack(side=tk.RIGHT, padx=10)
 
+        # --- 中间标签页 ---
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
 
@@ -84,6 +88,7 @@ class SettingsWindow:
             return path[:15] + "..." + path[-15:]
         return path
 
+    # ================= 方案管理逻辑 =================
     def on_profile_change(self, event=None):
         self.active_profile_name = self.profile_var.get()
         self.temp_images = {}
@@ -104,6 +109,31 @@ class SettingsWindow:
         self.profile_var.set(new_name)
         self.on_profile_change()
 
+    def rename_profile(self):
+        old_name = self.profile_var.get()
+        new_name = simpledialog.askstring("重命名方案", "请输入新的方案名称:", initialvalue=old_name, parent=self.root)
+        
+        if not new_name or new_name == old_name:
+            return
+            
+        if new_name in self.cfg["profiles"]:
+            messagebox.showwarning("提示", "该名称已被其他方案使用！")
+            return
+            
+        prof_data = self.cfg["profiles"].pop(old_name)
+        prof_data["name"] = new_name
+        self.cfg["profiles"][new_name] = prof_data
+        
+        if self.cfg["active_profile"] == old_name:
+            self.cfg["active_profile"] = new_name
+            
+        self.active_profile_name = new_name
+        self.profile_var.set(new_name)
+        self.profile_combo['values'] = list(self.cfg["profiles"].keys())
+        
+        config.save_config(self.cfg)
+        messagebox.showinfo("成功", f"方案已重命名为「{new_name}」")
+
     def delete_profile(self):
         if len(self.cfg["profiles"]) <= 1:
             messagebox.showwarning("提示", "至少需要保留一个方案！")
@@ -116,19 +146,34 @@ class SettingsWindow:
             self.profile_var.set(self.active_profile_name)
             self.on_profile_change()
 
+    # ================= UI 构建 =================
     def build_global_tab(self):
+        # 【核心修复】使用 Canvas 承载可滚动的 Frame，并强制自适应宽度，防止右侧控件被挤出
         canvas = tk.Canvas(self.tab_global, bg="#2b2b2b", highlightthickness=0)
         scrollbar = ttk.Scrollbar(self.tab_global, orient="vertical", command=canvas.yview)
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
         
         scrollable_frame = ttk.Frame(canvas, padding=15)
-        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        # 当 scrollable_frame 尺寸变化时，更新滚动区域
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+        
+        # 在 Canvas 上创建窗口，并保存 window_id 以便后续自适应宽度
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        
+        # 当 Canvas 尺寸变化时，强制内部 Frame 的宽度跟随 Canvas 宽度
+        def _on_canvas_configure(event):
+            canvas.itemconfigure(canvas_window, width=event.width)
+        canvas.bind("<Configure>", _on_canvas_configure)
+        
         canvas.configure(yscrollcommand=scrollbar.set)
-        
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+        
+        # 鼠标滚轮绑定
+        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
 
         global_cfg = self.cfg["global"]
         frame = scrollable_frame
@@ -145,11 +190,11 @@ class SettingsWindow:
         self.var_performance = tk.BooleanVar(value=global_cfg.get("performance_mode", False))
         ttk.Checkbutton(frame, text="开启性能模式 (降低画质避免卡顿，适合配置较低的电脑)", variable=self.var_performance).pack(anchor=tk.W, pady=(5, 0))
 
-        # 【新增】B站弹幕配置
+        # B站弹幕配置
         ttk.Label(frame, text="B站直播间房间号", style='Title.TLabel').pack(anchor=tk.W, pady=(15, 5))
         
         bili_tip = "解释：填入你的直播间【房间号】（纯数字）。注意：不是你的 B 站个人 UID！\n如何获取：前往你的直播间主页，浏览器地址栏 live.bilibili.com/ 后面的那串数字就是房间号。"
-        ttk.Label(frame, text=bili_tip, foreground="#ff9800", wraplength=580).pack(anchor=tk.W)
+        ttk.Label(frame, text=bili_tip, foreground="#ff9800", wraplength=600).pack(anchor=tk.W)
         
         self.var_bili_room = tk.StringVar(value=str(global_cfg.get("bilibili_room_id", "")))
         bili_frame = tk.Frame(frame, bg="#2b2b2b")
@@ -157,7 +202,6 @@ class SettingsWindow:
         
         tk.Entry(bili_frame, textvariable=self.var_bili_room, bg="#1e1e1e", fg="white", insertbackground="white", width=20).pack(side=tk.LEFT)
         
-        # 增加一个点击跳转的链接
         def open_bili_live():
             webbrowser.open_new("https://link.bilibili.com/p/center/index")
             
@@ -165,6 +209,20 @@ class SettingsWindow:
         bili_link.pack(side=tk.LEFT, padx=10)
         bili_link.bind("<Button-1>", lambda e: open_bili_live())
         
+        # 环境特效配置
+        ttk.Label(frame, text="环境氛围特效", style='Title.TLabel').pack(anchor=tk.W, pady=(15, 5))
+        ttk.Label(frame, text="解释：在桌宠周围显示下雨、下雪或气泡特效，增加直播氛围。", wraplength=600).pack(anchor=tk.W)
+        
+        self.weather_map = {"none": "无", "rain": "下雨", "snow": "下雪", "bubble": "房间气泡"}
+        current_weather_en = global_cfg.get("weather_effect", "none")
+        current_weather_cn = self.weather_map.get(current_weather_en, "无")
+        
+        self.var_weather_cn = tk.StringVar(value=current_weather_cn)
+        weather_options_cn = list(self.weather_map.values())
+        
+        weather_combo = ttk.Combobox(frame, textvariable=self.var_weather_cn, values=weather_options_cn, state="readonly", width=20)
+        weather_combo.pack(anchor=tk.W, pady=5)
+
         ttk.Label(frame, text="音频输入设备", style='Title.TLabel').pack(anchor=tk.W, pady=(15, 5))
         ttk.Label(frame, text="解释：如果系统自动切换失效，可以在这里手动锁定你的麦克风。", wraplength=600).pack(anchor=tk.W)
         
@@ -183,10 +241,12 @@ class SettingsWindow:
                 break
         self.var_device.set(current_dev_name)
         
-        self.device_combo = ttk.Combobox(dev_frame, textvariable=self.var_device, values=device_names, state="readonly", width=50)
+        # 【核心修复】把宽度从 50 缩到 38，给右侧留足空间
+        self.device_combo = ttk.Combobox(dev_frame, textvariable=self.var_device, values=device_names, state="readonly", width=38)
         self.device_combo.pack(side=tk.LEFT, padx=(0, 10))
         
-        tk.Button(dev_frame, text="刷新设备", command=self.refresh_devices, bg="#4b6eaf", fg="white", relief="flat").pack(side=tk.LEFT)
+        # 强制给按钮留出固定宽度，防止被挤
+        tk.Button(dev_frame, text="刷新设备", command=self.refresh_devices, bg="#4b6eaf", fg="white", relief="flat", width=8).pack(side=tk.LEFT)
 
         self.var_denoise = tk.BooleanVar(value=global_cfg["mic"].get("denoise", True))
         ttk.Checkbutton(frame, text="启用 AI 降噪 (过滤风扇等底噪，防止误触唱歌)", variable=self.var_denoise).pack(anchor=tk.W, pady=(5, 0))
@@ -393,7 +453,15 @@ class SettingsWindow:
         self.cfg["global"]["always_on_top"] = self.var_always_on_top.get()
         self.cfg["global"]["performance_mode"] = self.var_performance.get()
         self.cfg["global"]["singing_sensitivity"] = round(self.var_singing_sens.get(), 1)
-        self.cfg["global"]["bilibili_room_id"] = self.var_bili_room.get().strip()  # 【新增】保存 B站房间号
+        self.cfg["global"]["bilibili_room_id"] = self.var_bili_room.get().strip()
+        
+        selected_weather_cn = self.var_weather_cn.get()
+        selected_weather_en = "none"
+        for en, cn in self.weather_map.items():
+            if cn == selected_weather_cn:
+                selected_weather_en = en
+                break
+        self.cfg["global"]["weather_effect"] = selected_weather_en
         
         self.cfg["global"]["mic"]["enabled"] = self.var_mic_enabled.get()
         self.cfg["global"]["mic"]["threshold"] = round(self.var_mic_threshold.get(), 2)

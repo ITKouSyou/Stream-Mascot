@@ -13,7 +13,6 @@ from config import (
 )
 from expression_manager import ExpressionManager
 
-# 全局初始化一次表情管理器
 exp_manager = ExpressionManager()
 
 keys_data = []
@@ -82,33 +81,35 @@ def load_image_by_path(path, width=180):
         return None
 
 def draw_music_notes(surface, cx, cy, now):
-    """修复：调整了纵坐标，确保音符在可见区域内飘动"""
     for i in range(3):
         offset_x = math.sin(now * 5 + i) * 20
-        # 将飘动幅度减小，确保不会飞出屏幕
         offset_y = (now * 30 + i * 30) % 60 
         alpha = max(0, 255 - int(offset_y * 4))
-        
         if alpha > 0:
             color = (255, 100, 150, alpha)
             temp = pygame.Surface((20, 20), pygame.SRCALPHA)
             pygame.draw.circle(temp, color, (5, 15), 5)
             pygame.draw.line(temp, color, (9, 12), (9, 0), 2)
             pygame.draw.arc(temp, color, (5, 0, 10, 10), 0, 3.14, 2)
-            
-            # cy - 60 是猫头顶开始的位置
             surface.blit(temp, (cx - 20 + offset_x + i*20, cy - 60 - offset_y))
 
-def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_singing, mouth_open, char_images, show_code_face, expression="normal"):
+def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_singing, mouth_open, char_images, show_code_face, expression="normal", idle_state="normal", look_x=0, look_y=0):
     now = time.time()
     offset = CFG.get("global", {}).get("character_offset", [300, 130])
     base_x, base_y = offset[0], offset[1]
     
+    # 动画参数
     if is_singing:
         idle_sway_x = math.sin(now * 8.0) * 10
         active_bounce_y = math.sin(now * 10) * 3
         angle = math.sin(now * 8.0) * 8
         idle_breath_y = 0
+    elif idle_state == "sleep":
+        # 打瞌睡：呼吸极慢，头下垂
+        idle_sway_x = math.sin(now * 0.5) * 2
+        idle_breath_y = math.sin(now * 1.0) * 1.5
+        active_bounce_y = 3 # 头偏下
+        angle = 5 # 稍微歪头
     else:
         idle_sway_x = math.sin(now * 2.0) * 3
         idle_breath_y = math.sin(now * 1.5) * 1.5
@@ -169,15 +170,15 @@ def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_sing
 
     if show_code_face:
         if is_singing:
-            # 使用时间驱动，让唱歌时嘴巴一张一合 (每秒 8 次)
             singing_mouth_open = (int(now * 8) % 2 == 0)
-            # 只画表情，不在这里画麦克风和音符
-            exp_manager.draw(char_layer, base_cx, base_cy, False, True, singing_mouth_open, expression)
+            exp_manager.draw(char_layer, base_cx, base_cy, False, True, singing_mouth_open, expression, look_x, look_y)
         else:
-            # 调用外部表情管理器
-            exp_manager.draw(char_layer, base_cx, base_cy, is_blinking, is_talking, mouth_open, expression)
+            if idle_state == "sleep" and expression == "normal":
+                # 强制切换到打瞌睡表情
+                exp_manager.draw(char_layer, base_cx, base_cy, is_blinking, is_talking, mouth_open, "sleep", look_x, look_y)
+            else:
+                exp_manager.draw(char_layer, base_cx, base_cy, is_blinking, is_talking, mouth_open, expression, look_x, look_y)
 
-    # 将旋转后的脸贴到主画面
     if angle != 0:
         rotated_layer = pygame.transform.rotate(char_layer, angle)
         rect = rotated_layer.get_rect(center=(draw_cx, draw_cy + 70))
@@ -186,20 +187,13 @@ def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_sing
         rect = char_layer.get_rect(center=(draw_cx, draw_cy + 70))
         surface.blit(char_layer, rect)
 
-    # ================= 核心修复 =================
-    # 把麦克风和音符画在主 surface 上，绝对不受图层旋转和裁剪的影响
     if is_singing and show_code_face:
-        # 1. 画麦克风 (微调了位置，往右下移了一点，不会挡嘴巴)
         mic_cx = int(draw_cx + 40)
         mic_cy = int(draw_cy + 35)  
-        
-        pygame.draw.circle(surface, (40, 40, 40), (mic_cx, mic_cy), 12) # 外框
-        pygame.draw.circle(surface, (100, 200, 255), (mic_cx, mic_cy), 8) # 亮蓝色的麦克风头
-        pygame.draw.line(surface, (150, 150, 150), (mic_cx, mic_cy + 10), (mic_cx - 10, mic_cy + 25), 5) # 麦克风把手
-        
-        # 2. 画音符 (传入猫脸的绝对中心坐标)
+        pygame.draw.circle(surface, (40, 40, 40), (mic_cx, mic_cy), 12)
+        pygame.draw.circle(surface, (100, 200, 255), (mic_cx, mic_cy), 8)
+        pygame.draw.line(surface, (150, 150, 150), (mic_cx, mic_cy + 10), (mic_cx - 10, mic_cy + 25), 5)
         draw_music_notes(surface, int(draw_cx), int(draw_cy), now)
-    # ==========================================
 
     pygame.draw.rect(surface, COLOR_DESK, (0, 240, 600, 160))
     pygame.draw.line(surface, COLOR_OUTLINE, (0, 240), (600, 240), 4)

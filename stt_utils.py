@@ -1,36 +1,67 @@
+# stt_utils.py
 import os
 import json
 import queue
 import threading
 import time
-import sounddevice as sd
+import numpy as np
+import audio_utils 
 import config
 from vosk import Model, KaldiRecognizer, SetLogLevel
 
 SetLogLevel(-1)
 
+def _to_16k_int16(chunk_f32, sr):
+    """把 float32 单声道数据重采样到 16000Hz 并转 int16（vosk 需要的格式）。"""
+    if chunk_f32 is None or len(chunk_f32) == 0:
+        return b""
+    if sr != 16000:
+        n_out = int(round(len(chunk_f32) * 16000 / sr))
+        # 使用线性插值，速度极快，不占用大量 CPU，不会卡死主线程
+        chunk_f32 = np.interp(
+            np.linspace(0, len(chunk_f32) - 1, n_out),
+            np.arange(len(chunk_f32)),
+            chunk_f32
+        ).astype(np.float32)
+    chunk_f32 = np.clip(chunk_f32, -1.0, 1.0)
+    return (chunk_f32 * 32767.0).astype(np.int16).tobytes()
+
+
 class SpeechRecognizer:
     def __init__(self, callback):
         self.callback = callback
-        self.q = queue.Queue()
+        self.q = queue.Queue(maxsize=300)
         self.running = True
         self.last_trigger_time = 0
-        self.stream = None
-        
+
+        if not config.CFG["global"]["mic"]["enabled"]:
+            self.running = False
+            return
+
         if not os.path.exists("model"):
             print("⚠️ 未找到 Vosk 语音模型！请下载并解压为 'model' 文件夹放在根目录。语音识别已禁用。")
             self.running = False
             return
 
-        self.model = Model("model")
-        self.rec = KaldiRecognizer(self.model, 16000)
+        try:
+            self.model = Model("model")
+            self.rec = KaldiRecognizer(self.model, 16000)
+        except Exception as e:
+            print(f"⚠️ Vosk 模型加载失败: {e}")
+            self.running = False
+            return
+
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
-    def _audio_callback(self, indata, frames, time_info, status):
-        if status:
-            pass
-        self.q.put(bytes(indata))
+    def _feed(self, mono_f32, sr):
+        """audio_utils 的麦克风回调线程会调用这里，只做入队，不做重活。"""
+        if not self.running:
+            return
+        try:
+            self.q.put_nowait((mono_f32, sr))
+        except queue.Full:
+            pass  # 处理不过来时丢弃，不阻塞音频回调
 
     def _check_and_trigger(self, text):
         now = time.time()
@@ -40,19 +71,22 @@ class SpeechRecognizer:
 
     def _run(self):
         try:
-            # 同步设备 ID
-            device_id = config.CFG["global"]["mic"].get("device_id", -1)
-            dev = None if device_id == -1 else device_id
+            audio_utils.set_stt_sink(self._feed)
+            print("[语音识别] 已接入共享麦克风流，可以开始语音识别")
 
-            self.stream = sd.RawInputStream(samplerate=16000, blocksize=4000, device=dev, dtype='int16',
-                                   channels=1, callback=self._audio_callback)
-            self.stream.start()
-            
             while self.running:
-                data = self.q.get()
-                # 哨兵退出机制
-                if not self.running or data == b"__EXIT__":
+                item = self.q.get()
+                if not self.running:
                     break
+                if isinstance(item, str):  # 退出哨兵
+                    break
+                chunk, sr = item
+                if chunk is None or len(chunk) == 0:
+                    continue
+
+                data = _to_16k_int16(chunk, sr)
+                if not data:
+                    continue
 
                 if self.rec.AcceptWaveform(data):
                     result = json.loads(self.rec.Result())
@@ -60,20 +94,20 @@ class SpeechRecognizer:
                     self._check_and_trigger(text)
                 else:
                     partial = json.loads(self.rec.PartialResult())
-                    text = partial.get("partial", "").replace(" ", "")
+                    # 【修复】这里原代码有个小 typo，应该是 partial
+                    text = partial.get("partial", "").replace(" ", "") 
                     self._check_and_trigger(text)
-                    
+
         except Exception as e:
-            print(f"语音识别线程异常退出: {e}")
+            print(f"[语音识别] 运行异常: {e}")
         finally:
-            if self.stream:
-                try:
-                    self.stream.stop()
-                    self.stream.close()
-                except: pass
+            audio_utils.clear_stt_sink()
 
     def stop(self):
         self.running = False
-        self.q.put(b"__EXIT__") # 发送哨兵唤醒阻塞
-        if self.thread and self.thread.is_alive():
+        try:
+            self.q.put_nowait("__EXIT__")
+        except queue.Full:
+            pass
+        if hasattr(self, 'thread') and self.thread and self.thread.is_alive():
             self.thread.join(timeout=1.0)

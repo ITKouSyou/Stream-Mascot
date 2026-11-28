@@ -39,10 +39,59 @@ class Particle:
 class ParticleSystem:
     def __init__(self):
         self.particles = []
+        self.env_particles = []
 
     def emit(self, x, y, count=5, color=(255, 100, 150), ptype="heart"):
         for _ in range(count):
             self.particles.append(Particle(x, y, color, ptype))
+
+    def update_environment(self, effect_type, width, height):
+        """更新环境粒子 (雨、雪、气泡)"""
+        # 【修复】防御非法的特效字符串，彻底解决死循环
+        if effect_type not in ("rain", "snow", "bubble"):
+            self.env_particles.clear()
+            return
+            
+        # 维持粒子数量
+        target_count = 50 if effect_type == "rain" else (40 if effect_type == "snow" else 20)
+        while len(self.env_particles) < target_count:
+            if effect_type == "rain":
+                self.env_particles.append({
+                    "x": random.randint(0, width), "y": random.randint(-50, -10),
+                    "vy": random.uniform(15, 25), "vx": random.uniform(-1, 1),
+                    "len": random.randint(10, 20), "color": (150, 150, 255, 150)
+                })
+            elif effect_type == "snow":
+                self.env_particles.append({
+                    "x": random.randint(0, width), "y": random.randint(-50, -10),
+                    "vy": random.uniform(2, 5), "vx": random.uniform(-1, 1),
+                    "size": random.randint(2, 5), "color": (255, 255, 255, 200)
+                })
+            elif effect_type == "bubble":
+                self.env_particles.append({
+                    "x": random.randint(0, width), "y": random.randint(height, height + 50),
+                    "vy": random.uniform(-3, -1), "vx": random.uniform(-0.5, 0.5),
+                    "size": random.randint(5, 15), "color": (200, 240, 255, 100)
+                })
+
+        # 移动并循环
+        for p in self.env_particles[:]:
+            p["y"] += p["vy"]
+            p["x"] += p["vx"]
+            if p["y"] > height + 100 or p["y"] < -100:
+                self.env_particles.remove(p)
+
+    def draw_environment(self, surface):
+        for p in self.env_particles:
+            if "len" in p: # 雨
+                pygame.draw.line(surface, p["color"], (p["x"], p["y"]), (p["x"] + p["vx"], p["y"] + p["len"]), 2)
+            elif "size" in p: # 雪 / 气泡
+                temp = pygame.Surface((p["size"]*2, p["size"]*2), pygame.SRCALPHA)
+                pygame.draw.circle(temp, p["color"], (p["size"], p["size"]), p["size"])
+                if effect_type == "bubble" if 'effect_type' in locals() else False:
+                    # 气泡高光
+                    pygame.draw.circle(temp, (255, 255, 255, 200), (p["size"]//2, p["size"]//2), p["size"]//4)
+                surface.blit(temp, (p["x"] - p["size"], p["y"] - p["size"]))
 
     def update_and_draw(self, surface):
         for p in self.particles[:]:
@@ -53,7 +102,6 @@ class ParticleSystem:
                 p.draw(surface)
 
 class FloatingText:
-    """F8 穿透等临时飘浮提示"""
     def __init__(self, text, x, y, duration=1.5):
         self.text = text
         self.x = x
@@ -66,7 +114,6 @@ class FloatingText:
         if elapsed > self.duration:
             return False
         
-        # 向上飘浮
         offset_y = -elapsed * 30
         alpha = max(0, 255 - int(elapsed * 255 / self.duration))
         
@@ -74,7 +121,6 @@ class FloatingText:
         text_surf.set_alpha(alpha)
         rect = text_surf.get_rect(center=(self.x, self.y + offset_y))
         
-        # 画个黑底
         bg_rect = rect.inflate(20, 10)
         bg_surf = pygame.Surface((bg_rect.width, bg_rect.height), pygame.SRCALPHA)
         pygame.draw.rect(bg_surf, (0, 0, 0, int(alpha*0.7)), bg_surf.get_rect(), border_radius=5)
@@ -93,15 +139,12 @@ class ContextMenu:
             w, _ = font.size(text)
             max_w = max(max_w, w + 40)
             
-        # 默认在鼠标右下方
         self.rect = pygame.Rect(x, y, max_w, len(options) * self.item_h + 10)
 
-        # 边界检测：如果超出屏幕右侧，向左展开
         actual_x = win_x + x
         if actual_x + max_w > screen_w:
             self.rect.x = x - max_w
 
-        # 边界检测：如果超出屏幕底部，向上展开
         actual_y = win_y + y
         if actual_y + self.rect.height > screen_h:
             self.rect.y = y - self.rect.height
