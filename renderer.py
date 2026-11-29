@@ -15,16 +15,83 @@ from expression_manager import ExpressionManager
 
 exp_manager = ExpressionManager()
 
+# ============================================================
+# 【重构】猫咪视角倒置镜像布局，去掉多余按键，右侧完美对齐
+# ============================================================
 keys_data = []
-keys_data.append({"char": "SPACE", "rect": pygame.Rect(410, 250, 130, 24)})
-for i, char in enumerate("MNBVCXZ"):
-    keys_data.append({"char": char, "rect": pygame.Rect(360 + i*26, 282, 22, 24)})
-for i, char in enumerate("LKJHGFDSA"):
-    keys_data.append({"char": char, "rect": pygame.Rect(346 + i*26, 314, 22, 24)})
-for i, char in enumerate("POIUYTREWQ"):
-    keys_data.append({"char": char, "rect": pygame.Rect(332 + i*26, 346, 22, 24)})
-for i, char in enumerate("0987654321"):
-    keys_data.append({"char": char, "rect": pygame.Rect(318 + i*26, 378, 22, 24)})
+
+def add_key(label, x, y, w):
+    keys_data.append({
+        "char": label,
+        "rect": pygame.Rect(x, y, w, 24)
+    })
+
+# 第一排（离猫最近，物理底排）：去掉左侧修饰键，仅保留空格和右侧修饰键
+add_key("", 200, 252, 320)  # 超大空格
+add_key("ALT", 522, 252, 24)
+add_key("WIN", 548, 252, 24)
+add_key("CTRL", 574, 252, 24)
+
+# 第二排：去掉左侧 SHIFT
+add_key("SHIFT", 200, 278, 68)
+add_key("/", 270, 278, 26)
+add_key(".", 298, 278, 26)
+add_key(",", 326, 278, 26)
+add_key("M", 354, 278, 26)
+add_key("N", 382, 278, 26)
+add_key("B", 410, 278, 26)
+add_key("V", 438, 278, 26)
+add_key("C", 466, 278, 26)
+add_key("X", 494, 278, 26)
+add_key("Z", 522, 278, 26)
+
+# 第三排：常规对齐
+add_key("ENTER", 200, 304, 40)
+add_key("'", 242, 304, 26)
+add_key(";", 270, 304, 26)
+add_key("L", 298, 304, 26)
+add_key("K", 326, 304, 26)
+add_key("J", 354, 304, 26)
+add_key("H", 382, 304, 26)
+add_key("G", 410, 304, 26)
+add_key("F", 438, 304, 26)
+add_key("D", 466, 304, 26)
+add_key("S", 494, 304, 26)
+add_key("A", 522, 304, 26)
+add_key("CAPS", 550, 304, 48)
+
+# 第四排：右侧对齐
+add_key("\\", 200, 330, 26)
+add_key("]", 228, 330, 26)
+add_key("[", 256, 330, 26)
+add_key("P", 284, 330, 26)
+add_key("O", 312, 330, 26)
+add_key("I", 340, 330, 26)
+add_key("U", 368, 330, 26)
+add_key("Y", 396, 330, 26)
+add_key("T", 424, 330, 26)
+add_key("R", 452, 330, 26)
+add_key("E", 480, 330, 26)
+add_key("W", 508, 330, 26)
+add_key("Q", 536, 330, 26)
+add_key("TAB", 564, 330, 34)
+
+# 第五排（离猫最远，物理数字排）：右侧对齐
+add_key("<-", 200, 356, 44)
+add_key("=", 246, 356, 26)
+add_key("-", 274, 356, 26)
+add_key("0", 302, 356, 26)
+add_key("9", 330, 356, 26)
+add_key("8", 358, 356, 26)
+add_key("7", 386, 356, 26)
+add_key("6", 414, 356, 26)
+add_key("5", 442, 356, 26)
+add_key("4", 470, 356, 26)
+add_key("3", 498, 356, 26)
+add_key("2", 526, 356, 26)
+add_key("1", 554, 356, 26)
+add_key("`", 582, 356, 16)
+
 
 class GifPlayer:
     def __init__(self, frames, durations):
@@ -95,21 +162,19 @@ def draw_music_notes(surface, cx, cy, now):
 
 def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_singing, mouth_open, char_images, show_code_face, expression="normal", idle_state="normal", look_x=0, look_y=0):
     now = time.time()
-    offset = CFG.get("global", {}).get("character_offset", [300, 130])
+    offset = CFG.get("global", {}).get("character_offset", [300, 140])
     base_x, base_y = offset[0], offset[1]
     
-    # 动画参数
     if is_singing:
         idle_sway_x = math.sin(now * 8.0) * 10
         active_bounce_y = math.sin(now * 10) * 3
         angle = math.sin(now * 8.0) * 8
         idle_breath_y = 0
     elif idle_state == "sleep":
-        # 打瞌睡：呼吸极慢，头下垂
         idle_sway_x = math.sin(now * 0.5) * 2
         idle_breath_y = math.sin(now * 1.0) * 1.5
-        active_bounce_y = 3 # 头偏下
-        angle = 5 # 稍微歪头
+        active_bounce_y = 3 
+        angle = 5 
     else:
         idle_sway_x = math.sin(now * 2.0) * 3
         idle_breath_y = math.sin(now * 1.5) * 1.5
@@ -127,7 +192,7 @@ def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_sing
     draw_cy = base_y + idle_breath_y + active_bounce_y
 
     char_layer = pygame.Surface((600, 400), pygame.SRCALPHA)
-    base_cx, base_cy = 300, 130
+    base_cx, base_cy = 300, 140
 
     img = None
     if char_images:
@@ -154,15 +219,15 @@ def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_sing
             return pts
 
         outline_pts = []
-        outline_pts += get_bezier((180, 250), (120, 180), (160, 90))
-        outline_pts += get_bezier((160, 90), (165, 40), (195, 20))
-        outline_pts += get_bezier((195, 20), (215, 55), (240, 70))
-        outline_pts += get_bezier((240, 70), (300, 60), (360, 70))
-        outline_pts += get_bezier((360, 70), (385, 55), (405, 20))
-        outline_pts += get_bezier((405, 20), (435, 40), (440, 90))
-        outline_pts += get_bezier((440, 90), (480, 180), (420, 250))
-        outline_pts.append((420, 260))
-        outline_pts.append((180, 260))
+        outline_pts += get_bezier((180, 260), (120, 190), (160, 100))
+        outline_pts += get_bezier((160, 100), (165, 50), (195, 30))
+        outline_pts += get_bezier((195, 30), (215, 65), (240, 80))
+        outline_pts += get_bezier((240, 80), (300, 70), (360, 80))
+        outline_pts += get_bezier((360, 80), (385, 65), (405, 30))
+        outline_pts += get_bezier((405, 30), (435, 50), (440, 100))
+        outline_pts += get_bezier((440, 100), (480, 190), (420, 260))
+        outline_pts.append((420, 270))
+        outline_pts.append((180, 270))
 
         pygame.draw.polygon(char_layer, COLOR_CAT, outline_pts)
         pygame.draw.lines(char_layer, COLOR_OUTLINE, True, outline_pts, 4)
@@ -174,7 +239,6 @@ def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_sing
             exp_manager.draw(char_layer, base_cx, base_cy, False, True, singing_mouth_open, expression, look_x, look_y)
         else:
             if idle_state == "sleep" and expression == "normal":
-                # 强制切换到打瞌睡表情
                 exp_manager.draw(char_layer, base_cx, base_cy, is_blinking, is_talking, mouth_open, "sleep", look_x, look_y)
             else:
                 exp_manager.draw(char_layer, base_cx, base_cy, is_blinking, is_talking, mouth_open, expression, look_x, look_y)
@@ -195,8 +259,8 @@ def draw_background_and_cat(surface, is_blinking, is_talking, is_typing, is_sing
         pygame.draw.line(surface, (150, 150, 150), (mic_cx, mic_cy + 10), (mic_cx - 10, mic_cy + 25), 5)
         draw_music_notes(surface, int(draw_cx), int(draw_cy), now)
 
-    pygame.draw.rect(surface, COLOR_DESK, (0, 240, 600, 160))
-    pygame.draw.line(surface, COLOR_OUTLINE, (0, 240), (600, 240), 4)
+    pygame.draw.rect(surface, COLOR_DESK, (0, 250, 600, 150))
+    pygame.draw.line(surface, COLOR_OUTLINE, (0, 250), (600, 250), 4)
 
 def draw_paw(surface, cx, cy, w, h, is_pressed, show_paw_pad=True):
     r = w // 2
@@ -214,8 +278,8 @@ def draw_paw(surface, cx, cy, w, h, is_pressed, show_paw_pad=True):
         pygame.draw.circle(surface, COLOR_PAW, (cx, cy - 19), 3.5)
 
 def draw_mouse_hand(surface, mx, my, is_pressed):
-    pygame.draw.ellipse(surface, COLOR_MOUSEPAD, (20, 245, 190, 105))
-    pygame.draw.ellipse(surface, COLOR_OUTLINE, (20, 245, 190, 105), 2)
+    pygame.draw.ellipse(surface, COLOR_MOUSEPAD, (20, 265, 180, 100))
+    pygame.draw.ellipse(surface, COLOR_OUTLINE, (20, 265, 180, 100), 2)
     m_rect = pygame.Rect(mx - 18, my - 28, 36, 56)
     pygame.draw.rect(surface, COLOR_MOUSE, m_rect, border_radius=18)
     if is_pressed:
@@ -228,33 +292,43 @@ def draw_mouse_hand(surface, mx, my, is_pressed):
     draw_paw(surface, mx, cy, 28, 24, True, False)
 
 def draw_keyboard_hand(surface, is_typing_all, active_chars_all, font):
-    pygame.draw.polygon(surface, COLOR_KEY_BASE, [(310, 235), (590, 235), (600, 400), (280, 400)])
-    valid_chars = {k["char"] for k in keys_data}
-    active_chars = active_chars_all.intersection(valid_chars)
-    is_typing = len(active_chars) > 0
-
+    # 梯形底板，完全包住按键
+    pygame.draw.polygon(surface, COLOR_KEY_BASE, [(190, 245), (590, 245), (600, 400), (180, 400)])
+    
+    kb_font = pygame.font.Font(None, 18)
+    
     for k in keys_data:
         rect = k["rect"]
         char = k["char"]
-        is_active = char in active_chars
+        
+        is_active = (char != "" and char in active_chars_all) or (char == "" and "SPACE" in active_chars_all)
+        
         bg_color = COLOR_KEY_HL if is_active else COLOR_KEY
-        pygame.draw.rect(surface, bg_color, rect, border_radius=4)
-        pygame.draw.rect(surface, COLOR_OUTLINE, rect, 1, border_radius=4)
-        text_surf = font.render(char, True, (255, 255, 255))
+        pygame.draw.rect(surface, bg_color, rect, border_radius=3)
+        pygame.draw.rect(surface, COLOR_OUTLINE, rect, 1, border_radius=3)
+        
+        if char == "":
+            continue
+            
+        text_surf = kb_font.render(char, True, (255, 255, 255))
         text_surf = pygame.transform.rotate(text_surf, 180)
         text_rect = text_surf.get_rect(center=rect.center)
         surface.blit(text_surf, text_rect)
 
-    target_x, target_y = 380, 255 
-    if is_typing and active_chars:
-        target_char = sorted(list(active_chars))[0]
+    # 【核心修改】默认待机时，手放在键盘前面的桌子边缘
+    target_x, target_y = 350, 390 
+    
+    if is_typing_all and active_chars_all:
+        target_char = list(active_chars_all)[0]
         for k in keys_data:
-            if k["char"] == target_char:
+            match = (k["char"] == target_char) or (k["char"] == "" and target_char == "SPACE")
+            if match:
                 target_x = k["rect"].centerx
                 target_y = k["rect"].centery - 5 
                 break
-    jitter = random.randint(-1, 1) if is_typing else 0
+                
+    jitter = random.randint(-1, 1) if is_typing_all else 0
     cx, cy = target_x, target_y + jitter
     
-    if is_typing: draw_paw(surface, cx, cy + 4, 28, 24, True, False)
+    if is_typing_all: draw_paw(surface, cx, cy + 4, 28, 24, True, False)
     else: draw_paw(surface, cx, cy - 2, 28, 34, False, True)

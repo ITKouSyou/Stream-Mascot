@@ -61,6 +61,7 @@ def main():
     screen = pygame.display.set_mode((config.WIDTH, config.HEIGHT), pygame.NOFRAME)
     pygame.display.set_caption(f"Stream-Mascot v{config.__version__}")
     set_window_transparent()
+    
     canvas = pygame.Surface((BASE_WIDTH, BASE_HEIGHT))
 
     start_listeners()
@@ -98,7 +99,19 @@ def main():
 
     is_first_run = True
     while is_first_run or reload_requested:
-        reload_requested = False
+        
+        if reload_requested:
+            reload_requested = False
+            print("\n[系统] 正在执行软重载 (应用新尺寸)...")
+            
+            config.CFG = config.load_config()
+            config.SCALE = config.CFG["global"]["scale"]
+            config.WIDTH = int(BASE_WIDTH * config.SCALE)
+            config.HEIGHT = int(BASE_HEIGHT * config.SCALE)
+            
+            screen = pygame.display.set_mode((config.WIDTH, config.HEIGHT), pygame.NOFRAME)
+            pygame.display.set_caption(f"Stream-Mascot v{config.__version__}")
+            set_window_transparent()
         
         config.CFG = config.load_config()
         active_name = config.CFG["active_profile"]
@@ -127,10 +140,11 @@ def main():
         
         next_blink = time.time() + random.uniform(2, 5)
         blink_until = 0.0
-        current_hand_x, current_hand_y = 115, 297
+        current_hand_x, current_hand_y = 110, 310
         is_talking, last_talk_time, mouth_open = False, 0.0, False
         is_click_through = False
         was_singing = False
+        last_combo_time = 0.0
         
         idle_state = "normal"
         next_idle_change = time.time() + random.uniform(8, 15)
@@ -289,10 +303,10 @@ def main():
             look_x = max(-4, min(4, int(pct_x * 20)))
             look_y = max(-4, min(4, int(pct_y * 20)))
 
-            target_mx = 115 - (pct_x * 120)
-            target_my = 297 - (pct_y * 55)
-            target_mx = max(55, min(175, target_mx))
-            target_my = max(270, min(325, target_my))
+            target_mx = 110 - (pct_x * 100)
+            target_my = 315 - (pct_y * 50)
+            target_mx = max(60, min(160, target_mx))
+            target_my = max(290, min(345, target_my))
             current_hand_x += (target_mx - current_hand_x) * 0.2
             current_hand_y += (target_my - current_hand_y) * 0.2
 
@@ -308,6 +322,23 @@ def main():
             is_typing, is_clicking = get_input_state()
             active_chars = get_active_chars()
             
+            if now - last_combo_time > 1.5:
+                combo_msg = None
+                if 'CTRL' in active_chars and 'C' in active_chars:
+                    combo_msg = "复制成功！ (Ctrl+C)"
+                elif 'CTRL' in active_chars and 'V' in active_chars:
+                    combo_msg = "粘贴成功！ (Ctrl+V)"
+                elif 'CTRL' in active_chars and 'X' in active_chars:
+                    combo_msg = "剪切成功！ (Ctrl+X)"
+                elif 'CTRL' in active_chars and 'Z' in active_chars:
+                    combo_msg = "撤销！ (Ctrl+Z)"
+                elif 'ALT' in active_chars and 'TAB' in active_chars:
+                    combo_msg = "切换窗口！ (Alt+Tab)"
+                    
+                if combo_msg:
+                    floating_texts.append(FloatingText(combo_msg, BASE_WIDTH//2, BASE_HEIGHT//2 - 50, 1.5))
+                    last_combo_time = now
+
             update_singing_state(is_typing, is_clicking)
             singing_status = get_is_singing()
             
@@ -325,7 +356,6 @@ def main():
                 if is_typing or is_clicking:
                     dynamic_threshold *= 2.0
 
-                # 【核心升级】加入 VAD 判定
                 vad_active = get_is_voice_active() if HAS_VAD else True
 
                 if vad_active and current_vol > dynamic_threshold:
