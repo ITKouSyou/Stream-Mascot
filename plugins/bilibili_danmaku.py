@@ -1,23 +1,14 @@
 # plugins/bilibili_danmaku.py
-# 修复说明：
-# 1. blivedm 官方包没有发布到 PyPI，pip install blivedm 装到的是同名错误包，
-#    必须从 GitHub 安装：pip install git+https://github.com/xfgryujk/blivedm.git --no-deps
-# 2. 官方新版中 DanmakuMessage 在 blivedm.models.web 子模块，不在 blivedm 顶层
-# 3. client 注册 handler 用 set_handler()，而不是 add_handler()
-# 4. 新版 BLiveClient 构造参数已没有 ssl=True（默认走 wss），删掉该参数
-# 5. 原代码在 on_load 里直接 asyncio.run() 会阻塞 plugin_manager 的加载循环，
-#    这里改为后台线程运行
-# 6. 官方 BaseHandler 的 _on_* 回调是【同步】方法（handle() 里同步调用，不 await），
-#    因此 _on_danmaku 必须是 def 而不是 async def；
-#    否则回调返回协程却没人 await，弹幕处理不生效并报
-#    "coroutine 'MyHandler._on_danmaku' was never awaited"
 import asyncio
 import threading
-
 import config
 import blivedm
 import blivedm.models.web as web_models
 
+# 全局控制变量，用于管理后台事件循环和停止信号
+_stop_event = threading.Event()
+_loop = None
+_async_task = None
 
 class MyHandler(blivedm.BaseHandler):
     def __init__(self, context):
@@ -41,26 +32,80 @@ class MyHandler(blivedm.BaseHandler):
 
 
 def on_load(context):
+    global _loop, _async_task
     room_id = config.CFG["global"].get("bilibili_room_id", "").strip()
     if not room_id:
         print("[B站插件] 未配置房间号，插件处于休眠状态。")
         return
 
-    async def run():
-        client = blivedm.BLiveClient(int(room_id))
-        handler = MyHandler(context)
-        client.set_handler(handler)
+    # 每次加载前，先清理可能残留的旧任务
+    on_unload(context)
+    _stop_event.clear()
 
-        # start() 是同步方法，内部会创建后台协程，不需要 await
-        client.start()
-        print(f"[B站插件] 正在连接直播间: {room_id}")
+    def run_thread():
+        global _loop, _async_task
+        # 在子线程中创建独立的事件循环
+        _loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_loop)
 
+        async def client_loop():
+            while not _stop_event.is_set():
+                client = blivedm.BLiveClient(int(room_id))
+                handler = MyHandler(context)
+                client.set_handler(handler)
+                
+                try:
+                    client.start()
+                    print(f"[B站插件] 正在连接直播间: {room_id}")
+                    await client.join()
+                except asyncio.CancelledError:
+                    # 收到停止信号（如重新加载插件时）
+                    break
+                except Exception as e:
+                    # 捕获网络错误或连接失败（包含断网时的 InitError）
+                    print(f"[B站插件] 连接失败/中断: {e}")
+                finally:
+                    try:
+                        # 安全关闭客户端
+                        await client.stop_and_close()
+                    except Exception:
+                        pass
+                
+                if _stop_event.is_set():
+                    break
+                    
+                print("[B站插件] 连接已断开，将在 10 秒后自动重试...")
+                # 分段 sleep，如果在等待时用户右键重新加载，能迅速响应停止信号
+                for _ in range(10):
+                    if _stop_event.is_set():
+                        break
+                    await asyncio.sleep(1)
+
+        # 将异步循环包装为 Task 并运行
+        _async_task = _loop.create_task(client_loop())
         try:
-            # 保持连接，直到程序关闭
-            await client.join()
+            _loop.run_until_complete(_async_task)
+        except asyncio.CancelledError:
+            pass
         finally:
-            await client.stop_and_close()
+            _loop.close()
+            _loop = None
 
-    # 放到后台线程运行，避免阻塞 plugin_manager 的 load_plugins() 循环
-    threading.Thread(target=lambda: asyncio.run(run()), daemon=True).start()
-    print(f"[B站插件] 弹幕监听已启动（房间 {room_id}）")
+    threading.Thread(target=run_thread, daemon=True).start()
+    print(f"[B站插件] 弹幕监听线程已启动（房间 {room_id}）")
+
+
+def on_unload(context):
+    """由 plugin_manager 调用：在程序重启或右键重载时安全释放旧线程"""
+    global _loop, _async_task
+    _stop_event.set()
+    
+    if _loop and _loop.is_running():
+        def _cancel():
+            if _async_task and not _async_task.done():
+                _async_task.cancel()
+        try:
+            # 通知事件循环取消任务
+            _loop.call_soon_threadsafe(_cancel)
+        except RuntimeError:
+            pass

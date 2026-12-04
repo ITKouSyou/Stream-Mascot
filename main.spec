@@ -65,13 +65,23 @@ dm_hiddenimports += [
     'blivedm.clients.ws_base',
 ]
 
+# ================= 🆕 收集项目本地资源和插件 =================
+# 确保 config.json 和 plugins 文件夹被打包进 exe 同级目录
+project_datas = [
+    ('config.json', '.'),          # 配置文件
+    ('plugins', 'plugins'),        # 插件目录 (极其重要，否则弹幕不生效)
+]
+
+if os.path.exists('custom_assets'):
+    project_datas.append(('custom_assets', 'custom_assets')) # 自定义图片目录
+
 # ================= 合并所有依赖 =================
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=vosk_binaries + pil_binaries + librosa_binaries + nr_binaries + dm_binaries,
-    # 将手动收集的 .pyi 文件追加到 datas 中
-    datas=vosk_datas + pil_datas + librosa_datas + nr_datas + librosa_pyi_datas + dm_datas,
+    # 将手动收集的 .pyi 文件、动态库、以及项目本地资源追加到 datas 中
+    datas=vosk_datas + pil_datas + librosa_datas + nr_datas + librosa_pyi_datas + dm_datas + project_datas,
     hiddenimports=vosk_hiddenimports + pil_hiddenimports + librosa_hiddenimports + nr_hiddenimports + dm_hiddenimports + [
         'tkinter', 
         'tkinter.ttk', 
@@ -100,10 +110,11 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=False,  # 🆕 cffi/C扩展较多，先关掉 UPX 避免 DLL 损坏；要减小体积再打开
+    upx=False,  # cffi/C扩展较多，关掉 UPX 避免 DLL 损坏
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,  # 调试时改成 True，能看到插件报错信息（如 "[B站插件] ..." / 加载失败堆栈）
+    # 【重要建议】如果你在打包时发现弹幕重连或其他插件有问题，请把 console 改为 True，这样黑框里能看到 print 的报错日志。
+    console=False, 
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

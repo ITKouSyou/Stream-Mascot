@@ -66,14 +66,6 @@ def main():
 
     start_listeners()
     
-    plugin_mgr = PluginManager()
-    def plugin_trigger_expression(emotion):
-        trigger_expression(emotion)
-    
-    def on_plugin_key_press(key_id):
-        plugin_mgr.trigger_event("key_press", {"key": key_id})
-    set_key_press_callback(on_plugin_key_press)
-
     toggle_click_through_flag = False
     def on_hotkey_press(key):
         nonlocal toggle_click_through_flag
@@ -168,14 +160,26 @@ def main():
             else:
                 expression_end_time = 0
 
+        # ==========================================
+        # 【修复】每次重载都会重新实例化并加载插件
+        # ==========================================
+        plugin_mgr = PluginManager()
+        def plugin_trigger_expression(emotion):
+            trigger_expression(emotion)
+        
+        def on_plugin_key_press(key_id):
+            plugin_mgr.trigger_event("key_press", {"key": key_id})
+        set_key_press_callback(on_plugin_key_press)
+
         plugin_mgr.set_context({
             "trigger_expression": lambda e: trigger_expression(e),
             "emit_particle": lambda x, y, count, color, ptype: particle_sys.emit(x, y, count, color, ptype),
             "emit_text": lambda text: floating_texts.append(FloatingText(text, BASE_WIDTH//2, BASE_HEIGHT//2, 1.5))
         })
         
+        # 移出 if is_first_run，保证每次重新加载都会重启弹幕等插件
+        plugin_mgr.load_plugins()
         if is_first_run:
-            plugin_mgr.load_plugins()
             is_first_run = False
 
         def on_speech_recognized(text):

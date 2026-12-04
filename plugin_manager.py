@@ -14,8 +14,20 @@ class PluginManager:
     def set_context(self, context):
         self.context = context
 
+    def unload_plugins(self):
+        """卸载旧插件（调用 on_unload 回调，允许插件清理后台线程）"""
+        for plugin in self.plugins:
+            if hasattr(plugin, "on_unload"):
+                try:
+                    plugin.on_unload(self.context)
+                except Exception as e:
+                    print(f"[插件系统] 插件卸载出错: {e}")
+        self.plugins.clear()
+
     def load_plugins(self):
         """扫描并加载 plugins 目录下的所有 py 文件"""
+        self.unload_plugins() # 每次加载前先卸载旧的
+        
         print(f"[插件系统] 正在扫描插件目录: {self.plugins_dir}")
         if not os.path.exists(self.plugins_dir):
             print(f"[插件系统] 目录不存在: {self.plugins_dir}")
@@ -37,7 +49,6 @@ class PluginManager:
                     print(f"[插件系统] ✅ 成功加载插件: {filename}")
                 except Exception as e:
                     print(f"[插件系统] ❌ 插件 {filename} 加载失败!")
-                    # 打印完整的错误堆栈，方便排查
                     traceback.print_exc()
 
     def trigger_event(self, event_type, data=None):

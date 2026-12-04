@@ -258,7 +258,7 @@ class SettingsWindow:
                  bg="#2b2b2b", fg="white", highlightthickness=0, length=400).pack(anchor=tk.W, pady=5)
 
         ttk.Label(frame, text="唱歌判定灵敏度 (1-100)", style='Title.TLabel').pack(anchor=tk.W, pady=(15, 5))
-        ttk.Label(frame, text="解释：数值越大越容易触发唱歌摇摆。如果普通说话经常变成唱歌，请直接拉到 80-100。", wraplength=600).pack(anchor=tk.W)
+        ttk.Label(frame, text="解释：数值越大，越容易触发唱歌摇摆。\n如果唱歌时一直不摇摆，请调高数值（如 70-90）；\n如果普通说话经常误触变成唱歌，请调低数值（如 10-30）。", wraplength=600).pack(anchor=tk.W)
         self.var_singing_sens = tk.DoubleVar(value=global_cfg.get("singing_sensitivity", 50.0))
         tk.Scale(frame, variable=self.var_singing_sens, from_=10.0, to=100.0, resolution=1.0, orient=tk.HORIZONTAL, 
                  bg="#2b2b2b", fg="white", highlightthickness=0, length=400).pack(anchor=tk.W, pady=5)
