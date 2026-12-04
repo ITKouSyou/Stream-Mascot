@@ -9,6 +9,7 @@ import blivedm.models.web as web_models
 _stop_event = threading.Event()
 _loop = None
 _async_task = None
+_thread = None  # 新增：保存线程引用，用于强制等待其结束
 
 class MyHandler(blivedm.BaseHandler):
     def __init__(self, context):
@@ -32,13 +33,13 @@ class MyHandler(blivedm.BaseHandler):
 
 
 def on_load(context):
-    global _loop, _async_task
+    global _loop, _async_task, _thread
     room_id = config.CFG["global"].get("bilibili_room_id", "").strip()
     if not room_id:
         print("[B站插件] 未配置房间号，插件处于休眠状态。")
         return
 
-    # 每次加载前，先清理可能残留的旧任务
+    # 【核心修复】每次加载前，先彻底清理并等待旧线程退出
     on_unload(context)
     _stop_event.clear()
 
@@ -91,13 +92,14 @@ def on_load(context):
             _loop.close()
             _loop = None
 
-    threading.Thread(target=run_thread, daemon=True).start()
+    _thread = threading.Thread(target=run_thread, daemon=True)
+    _thread.start()
     print(f"[B站插件] 弹幕监听线程已启动（房间 {room_id}）")
 
 
 def on_unload(context):
     """由 plugin_manager 调用：在程序重启或右键重载时安全释放旧线程"""
-    global _loop, _async_task
+    global _loop, _async_task, _thread
     _stop_event.set()
     
     if _loop and _loop.is_running():
@@ -109,3 +111,9 @@ def on_unload(context):
             _loop.call_soon_threadsafe(_cancel)
         except RuntimeError:
             pass
+
+    # 【核心修复】强制等待线程真正结束（最多等 2 秒）
+    # 防止旧的连接还没断开，新的连接又启动，导致一条弹幕被多次接收
+    if _thread and _thread.is_alive():
+        _thread.join(timeout=2.0)
+    _thread = None
